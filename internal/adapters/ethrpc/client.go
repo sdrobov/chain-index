@@ -3,10 +3,12 @@ package ethrpc
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"math/big"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -25,6 +27,8 @@ type Client struct {
 	metrics                       *observability.Metrics
 	requestTimeout                time.Duration
 	finalityFallbackConfirmations uint64
+	logger                        *slog.Logger
+	finalityFallbackLogOnce       sync.Once
 }
 
 type blockRPC struct {
@@ -44,17 +48,25 @@ type logRPC struct {
 	Topics          []string `json:"topics"`
 }
 
-func NewClient(ctx context.Context, url string, policy retry.Policy, metrics *observability.Metrics, requestTimeout time.Duration, finalityFallbackConfirmations uint64) (*Client, error) {
+func NewClient(ctx context.Context, url string, policy retry.Policy, metrics *observability.Metrics, requestTimeout time.Duration, finalityFallbackConfirmations uint64, logger *slog.Logger) (*Client, error) {
+	if logger == nil {
+		logger = slog.Default()
+	}
+
 	rpcClient, err := rpc.DialContext(ctx, url)
 	if err != nil {
 		return nil, err
 	}
-	return &Client{rpc: rpcClient, policy: policy, metrics: metrics, requestTimeout: requestTimeout, finalityFallbackConfirmations: finalityFallbackConfirmations}, nil
+	logger.InfoContext(ctx, "rpc.client.connected")
+	return &Client{rpc: rpcClient, policy: policy, metrics: metrics, requestTimeout: requestTimeout, finalityFallbackConfirmations: finalityFallbackConfirmations, logger: logger}, nil
 }
 
 func (c *Client) Close() {
 	if c != nil && c.rpc != nil {
 		c.rpc.Close()
+		if c.logger != nil {
+			c.logger.Info("rpc.client.closed")
+		}
 	}
 }
 
@@ -65,6 +77,11 @@ func (c *Client) LatestFinalizedBlock(ctx context.Context) (uint64, error) {
 			return parseHexUint64(header.Number)
 		}
 	}
+	c.finalityFallbackLogOnce.Do(func() {
+		if c.logger != nil {
+			c.logger.InfoContext(ctx, "rpc.finality.fallback", "confirmations", c.finalityFallbackConfirmations)
+		}
+	})
 	header, err := c.getBlockByTag(ctx, "latest")
 	if err != nil {
 		return 0, err
@@ -135,12 +152,17 @@ func (c *Client) FetchTransferLogs(ctx context.Context, from, to uint64, tokenAd
 	}
 
 	transfers := make([]domain.Transfer, 0, len(logs))
+	skipped := 0
 	for _, log := range logs {
 		transfer, err := decodeTransferLog(log)
 		if err != nil {
+			skipped++
 			continue
 		}
 		transfers = append(transfers, transfer)
+	}
+	if skipped > 0 && c.logger != nil {
+		c.logger.WarnContext(ctx, "rpc.logs.skipped", "block_from", from, "block_to", to, "received_logs", len(logs), "skipped_logs", skipped)
 	}
 	return transfers, nil
 }
@@ -166,6 +188,9 @@ func (c *Client) call(ctx context.Context, method string, fn func(context.Contex
 	})
 	if c.metrics != nil {
 		c.metrics.ObserveRPC(method, time.Since(start), err != nil)
+	}
+	if err != nil && c.logger != nil {
+		c.logger.WarnContext(ctx, "rpc.call.failed", "method", method, "duration", time.Since(start), "error", err)
 	}
 	return err
 }

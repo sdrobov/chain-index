@@ -30,6 +30,8 @@ func TestLoadParsesConfig(t *testing.T) {
 	t.Setenv("BROKER_KIND", "KAFKA")
 	t.Setenv("KAFKA_BROKERS", "kafka-1:9092,kafka-2:9092")
 	t.Setenv("KAFKA_TOPIC", "events")
+	t.Setenv("LOG_LEVEL", "DEBUG")
+	t.Setenv("LOG_FORMAT", "TEXT")
 	t.Setenv("RPC_FINALITY_FALLBACK_CONFIRMATIONS", "7")
 
 	cfg, err := Load()
@@ -38,6 +40,12 @@ func TestLoadParsesConfig(t *testing.T) {
 	}
 	if cfg.Mode != "live" || cfg.BrokerKind != "kafka" {
 		t.Fatalf("unexpected normalized values: %#v", cfg)
+	}
+	if cfg.LogLevel != "debug" {
+		t.Fatalf("unexpected log level: %s", cfg.LogLevel)
+	}
+	if cfg.LogFormat != "text" {
+		t.Fatalf("unexpected log format: %s", cfg.LogFormat)
 	}
 	if cfg.StartBlock != 123 {
 		t.Fatalf("unexpected start block: %d", cfg.StartBlock)
@@ -66,6 +74,24 @@ func TestLoadAllowsEmptyTokenAddressesWhenExplicitlySet(t *testing.T) {
 	}
 	if len(cfg.TokenAddresses) != 0 {
 		t.Fatalf("expected empty token list, got %#v", cfg.TokenAddresses)
+	}
+}
+
+func TestLoadRejectsInvalidLogLevel(t *testing.T) {
+	baseEnv(t)
+	t.Setenv("LOG_LEVEL", "trace")
+
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error for invalid LOG_LEVEL")
+	}
+}
+
+func TestLoadRejectsInvalidLogFormat(t *testing.T) {
+	baseEnv(t)
+	t.Setenv("LOG_FORMAT", "pretty")
+
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error for invalid LOG_FORMAT")
 	}
 }
 

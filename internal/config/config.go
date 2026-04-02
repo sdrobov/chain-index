@@ -13,6 +13,8 @@ type Config struct {
 	DatabaseURL string `env:"DATABASE_URL"`
 	RPCURL      string `env:"RPC_URL"`
 	HTTPAddr    string `env:"HTTP_ADDR" envDefault:":8080"`
+	LogLevel    string `env:"LOG_LEVEL" envDefault:"info"`
+	LogFormat   string `env:"LOG_FORMAT" envDefault:"json"`
 	Mode        string `env:"MODE"`
 
 	StartBlock uint64  `env:"START_BLOCK"`
@@ -47,6 +49,8 @@ func Load() (Config, error) {
 	}
 
 	cfg.Mode = strings.ToLower(strings.TrimSpace(cfg.Mode))
+	cfg.LogLevel = strings.ToLower(strings.TrimSpace(cfg.LogLevel))
+	cfg.LogFormat = strings.ToLower(strings.TrimSpace(cfg.LogFormat))
 	cfg.BrokerKind = strings.ToLower(strings.TrimSpace(cfg.BrokerKind))
 	for i, value := range cfg.KafkaBrokers {
 		cfg.KafkaBrokers[i] = strings.ToLower(strings.TrimSpace(value))
@@ -57,6 +61,12 @@ func Load() (Config, error) {
 
 	if cfg.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")
+	}
+	if cfg.LogLevel != "debug" && cfg.LogLevel != "info" && cfg.LogLevel != "warn" && cfg.LogLevel != "error" {
+		return Config{}, fmt.Errorf("LOG_LEVEL must be debug, info, warn, or error")
+	}
+	if cfg.LogFormat != "json" && cfg.LogFormat != "text" {
+		return Config{}, fmt.Errorf("LOG_FORMAT must be json or text")
 	}
 	if cfg.Mode != "backfill" && cfg.Mode != "live" {
 		return Config{}, fmt.Errorf("MODE must be backfill or live")

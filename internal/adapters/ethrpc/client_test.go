@@ -79,7 +79,7 @@ func newRPCServer(t *testing.T, handle func(rpcRequest) (any, *rpcFailure)) *htt
 func newTestClient(t *testing.T, url string) *Client {
 	t.Helper()
 
-	client, err := NewClient(context.Background(), url, retry.Policy{Attempts: 1}, nil, time.Second, 2)
+	client, err := NewClient(context.Background(), url, retry.Policy{Attempts: 1}, nil, time.Second, 2, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

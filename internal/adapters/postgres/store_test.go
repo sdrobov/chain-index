@@ -23,7 +23,7 @@ func TestUpsertTransfersIsIdempotent(t *testing.T) {
 	db.SetMaxOpenConns(1)
 
 	store := NewStore(db)
-	if err := Migrate(ctx, db); err != nil {
+	if err := Migrate(ctx, db, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -72,7 +72,7 @@ func TestLatestBlockAndDeleteFromBlock(t *testing.T) {
 	db.SetMaxOpenConns(1)
 
 	store := NewStore(db)
-	if err := Migrate(ctx, db); err != nil {
+	if err := Migrate(ctx, db, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -114,7 +114,7 @@ func testStore(t *testing.T) (*Store, context.Context) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	ctx := context.Background()
-	if err := Migrate(ctx, db); err != nil {
+	if err := Migrate(ctx, db, nil); err != nil {
 		t.Fatal(err)
 	}
 

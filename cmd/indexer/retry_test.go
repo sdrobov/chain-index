@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"testing"
 	"time"
 )
@@ -18,7 +18,7 @@ func TestRunIndexerWithRetryRetriesTransientErrors(t *testing.T) {
 			return want
 		}
 		return nil
-	}, log.New(testWriter{t: t}, "", 0), time.Millisecond)
+	}, slog.New(slog.NewTextHandler(testWriter{t: t}, nil)), time.Millisecond)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -44,10 +44,10 @@ func TestRunIndexerWithRetryReturnsFatalErrors(t *testing.T) {
 }
 
 func TestIsRpcQuotaError(t *testing.T) {
-	if !isRpcQuotaError(errors.New("your app has exceeded its compute units per second capacity")) {
+	if !isRPCQuotaError(errors.New("your app has exceeded its compute units per second capacity")) {
 		t.Fatal("expected quota error")
 	}
-	if isRpcQuotaError(errors.New("database failure")) {
+	if isRPCQuotaError(errors.New("database failure")) {
 		t.Fatal("did not expect quota error")
 	}
 }

@@ -3,7 +3,7 @@ package indexer
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
@@ -20,17 +20,22 @@ type Service struct {
 	broker  ports.Broker
 	cfg     config.Config
 	metrics *observability.Metrics
-	logger  *log.Logger
+	logger  *slog.Logger
+
+	lastIdleLog time.Time
 }
 
-func New(store ports.Store, chain ports.ChainReader, broker ports.Broker, cfg config.Config, metrics *observability.Metrics, logger *log.Logger) *Service {
+const idleLogInterval = 30 * time.Second
+
+func New(store ports.Store, chain ports.ChainReader, broker ports.Broker, cfg config.Config, metrics *observability.Metrics, logger *slog.Logger) *Service {
 	if logger == nil {
-		logger = log.Default()
+		logger = slog.Default()
 	}
 	return &Service{store: store, chain: chain, broker: broker, cfg: cfg, metrics: metrics, logger: logger}
 }
 
 func (s *Service) Run(ctx context.Context) error {
+	s.logger.InfoContext(ctx, "indexer.loop.start", "mode", s.cfg.Mode, "poll_interval", s.cfg.PollInterval, "start_block", s.cfg.StartBlock, "batch_size", s.cfg.BatchSize)
 	if s.cfg.Mode == "live" {
 		ticker := time.NewTicker(s.cfg.PollInterval)
 		defer ticker.Stop()
@@ -63,8 +68,11 @@ func (s *Service) RunOnce(ctx context.Context) error {
 	}
 	if start > limit {
 		s.updateLag(limit, limit, nil)
+		s.logIdle(ctx, start, limit, finalized)
 		return nil
 	}
+	s.lastIdleLog = time.Time{}
+	s.logger.InfoContext(ctx, "indexer.sync.start", "block_from", start, "block_to", limit, "block_finalized", finalized)
 
 	cursor := start
 	for cursor <= limit {
@@ -97,6 +105,9 @@ func (s *Service) startCursor(ctx context.Context) (uint64, error) {
 }
 
 func (s *Service) processBatch(ctx context.Context, start, end, latestFinalized uint64) (uint64, bool, error) {
+	batchStarted := time.Now()
+	s.logger.InfoContext(ctx, "indexer.batch.start", "block_from", start, "block_to", end, "block_finalized", latestFinalized)
+
 	numbers := make([]uint64, 0, end-start+1+boolToUint64(start > 0))
 	if start > 0 {
 		numbers = append(numbers, start-1)
@@ -124,6 +135,7 @@ func (s *Service) processBatch(ctx context.Context, start, end, latestFinalized 
 			return 0, false, err
 		}
 		if found && !sameHash(storedPrevHash, observedPrev.Hash) {
+			s.logger.WarnContext(ctx, "indexer.reorg.detected", "stage", "batch_boundary", "block_rewind_to", start-1, "stored_parent_hash", storedPrevHash, "observed_parent_hash", observedPrev.Hash)
 			if err := s.store.DeleteFromBlock(ctx, start-1); err != nil {
 				return 0, false, err
 			}
@@ -136,6 +148,7 @@ func (s *Service) processBatch(ctx context.Context, start, end, latestFinalized 
 		prev := headers[ordered[i-1]]
 		curr := headers[ordered[i]]
 		if !sameHash(curr.ParentHash, prev.Hash) {
+			s.logger.WarnContext(ctx, "indexer.reorg.detected", "stage", "batch_contents", "block_number", curr.Number, "block_rewind_to", curr.Number, "expected_parent_hash", prev.Hash, "observed_parent_hash", curr.ParentHash)
 			if err := s.store.DeleteFromBlock(ctx, curr.Number); err != nil {
 				return 0, false, err
 			}
@@ -170,18 +183,42 @@ func (s *Service) processBatch(ctx context.Context, start, end, latestFinalized 
 	if err := s.store.UpsertTransfers(ctx, logs); err != nil {
 		return 0, false, err
 	}
+	publishFailures := 0
+	var publishErr error
 	for _, transfer := range logs {
 		if s.broker == nil {
 			continue
 		}
 		if err := s.broker.PublishTransfer(ctx, transfer); err != nil {
-			s.logger.Printf("broker publish failed: %v", err)
+			publishFailures++
+			if publishErr == nil {
+				publishErr = err
+			}
 		}
+	}
+	if publishFailures > 0 {
+		s.logger.WarnContext(ctx, "indexer.publish.partial_failure", "block_from", start, "block_to", end, "transfer_count", len(logs), "publish_failures", publishFailures, "error", publishErr)
 	}
 
 	latestBlock := headers[end]
 	s.updateLag(latestFinalized, end, latestBlock.Timestamp)
+	s.logger.InfoContext(ctx, "indexer.batch.complete", "block_from", start, "block_to", end, "block_count", len(blocks), "transfer_count", len(logs), "publish_failures", publishFailures, "duration", time.Since(batchStarted))
 	return end + 1, false, nil
+}
+
+func (s *Service) logIdle(ctx context.Context, nextBlock, limit, finalized uint64) {
+	now := time.Now()
+	if !s.lastIdleLog.IsZero() && now.Sub(s.lastIdleLog) < idleLogInterval {
+		return
+	}
+	s.lastIdleLog = now
+
+	indexedThrough := uint64(0)
+	if nextBlock > 0 {
+		indexedThrough = nextBlock - 1
+	}
+
+	s.logger.InfoContext(ctx, "indexer.sync.idle", "block_indexed", indexedThrough, "block_finalized", finalized, "block_next", nextBlock, "block_limit", limit)
 }
 
 func (s *Service) updateLag(finalized, indexed uint64, timestamp *time.Time) {

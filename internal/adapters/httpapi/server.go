@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 
 	"chain-index/internal/domain"
 	"chain-index/internal/observability"
@@ -17,7 +19,20 @@ type QueryService interface {
 	Stats(context.Context) (domain.Stats, error)
 }
 
-func NewHandler(query QueryService, ready func(context.Context) error, metrics *observability.Metrics) http.Handler {
+type readinessStateLogger struct {
+	mu          sync.Mutex
+	initialized bool
+	ready       bool
+	lastError   string
+	logger      *slog.Logger
+}
+
+func NewHandler(query QueryService, ready func(context.Context) error, metrics *observability.Metrics, logger *slog.Logger) http.Handler {
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	readyLogger := &readinessStateLogger{logger: logger.With("endpoint", "/readyz")}
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", metrics.Handler())
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -26,15 +41,18 @@ func NewHandler(query QueryService, ready func(context.Context) error, metrics *
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) {
 		if ready != nil {
 			if err := ready(r.Context()); err != nil {
+				readyLogger.Observe(err)
 				writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": err.Error()})
 				return
 			}
 		}
+		readyLogger.Observe(nil)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	})
 	mux.HandleFunc("/stats", func(w http.ResponseWriter, r *http.Request) {
 		stats, err := query.Stats(r.Context())
 		if err != nil {
+			logger.ErrorContext(r.Context(), "http.query.stats.failed", "path", r.URL.Path, "error", err)
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
@@ -56,12 +74,37 @@ func NewHandler(query QueryService, ready func(context.Context) error, metrics *
 			Offset:  offset,
 		})
 		if err != nil {
+			logger.ErrorContext(r.Context(), "http.query.transfers.failed", "path", r.URL.Path, "address", address, "token", token, "limit", limit, "offset", offset, "error", err)
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"items": items})
 	})
 	return mux
+}
+
+func (l *readinessStateLogger) Observe(err error) {
+	ready := err == nil
+	message := ""
+	if err != nil {
+		message = err.Error()
+	}
+
+	l.mu.Lock()
+	changed := !l.initialized || l.ready != ready || l.lastError != message
+	l.initialized = true
+	l.ready = ready
+	l.lastError = message
+	l.mu.Unlock()
+
+	if !changed || l.logger == nil {
+		return
+	}
+	if ready {
+		l.logger.Info("http.ready.state", "ready", true)
+		return
+	}
+	l.logger.Warn("http.ready.state", "ready", false, "error", err)
 }
 
 func parseBoundedInt(raw string, fallback, min, max int) int {

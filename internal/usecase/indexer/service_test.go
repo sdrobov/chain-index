@@ -3,7 +3,6 @@ package indexer
 import (
 	"context"
 	"errors"
-	"log"
 	"testing"
 	"time"
 
@@ -11,6 +10,7 @@ import (
 	"chain-index/internal/domain"
 	"chain-index/internal/observability"
 	portsmocks "chain-index/internal/ports/mocks"
+
 	"github.com/stretchr/testify/mock"
 )
 
@@ -18,7 +18,7 @@ func TestProcessBatchDetectsReorg(t *testing.T) {
 	store := portsmocks.NewStore(t)
 	chain := portsmocks.NewChainReader(t)
 	broker := portsmocks.NewBroker(t)
-	svc := New(store, chain, broker, config.Config{BatchSize: 100}, observability.NewMetrics(), log.Default())
+	svc := New(store, chain, broker, config.Config{BatchSize: 100}, observability.NewMetrics(), nil)
 
 	prev := block(9, "0xaaa", "0x000", time.Unix(10, 0))
 	chainHeaders := map[uint64]domain.Block{
@@ -49,7 +49,7 @@ func TestStartCursor(t *testing.T) {
 		store := portsmocks.NewStore(t)
 		chain := portsmocks.NewChainReader(t)
 		broker := portsmocks.NewBroker(t)
-		svc := New(store, chain, broker, config.Config{StartBlock: 5}, observability.NewMetrics(), log.Default())
+		svc := New(store, chain, broker, config.Config{StartBlock: 5}, observability.NewMetrics(), nil)
 
 		latest := &domain.Block{Number: 11}
 		store.EXPECT().LatestBlock(mock.Anything).Return(latest, nil)
@@ -67,7 +67,7 @@ func TestStartCursor(t *testing.T) {
 		store := portsmocks.NewStore(t)
 		chain := portsmocks.NewChainReader(t)
 		broker := portsmocks.NewBroker(t)
-		svc := New(store, chain, broker, config.Config{StartBlock: 7}, observability.NewMetrics(), log.Default())
+		svc := New(store, chain, broker, config.Config{StartBlock: 7}, observability.NewMetrics(), nil)
 
 		store.EXPECT().LatestBlock(mock.Anything).Return((*domain.Block)(nil), nil)
 
@@ -94,7 +94,7 @@ func TestRunOnceHappyPath(t *testing.T) {
 		PollInterval:                  time.Second,
 		RPCRetries:                    1,
 		FinalityFallbackConfirmations: 2,
-	}, observability.NewMetrics(), log.Default())
+	}, observability.NewMetrics(), nil)
 
 	t4 := ts(40)
 	t5 := ts(50)
@@ -140,7 +140,7 @@ func TestRunLiveModeStopsOnCancel(t *testing.T) {
 		BatchSize:      10,
 		PollInterval:   50 * time.Millisecond,
 		TokenAddresses: []string{"0xaaa"},
-	}, observability.NewMetrics(), log.Default())
+	}, observability.NewMetrics(), nil)
 
 	t4 := ts(40)
 	t5 := ts(50)
